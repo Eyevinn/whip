@@ -31,6 +31,7 @@ global.RTCPeerConnection = class RTCPeerConnection {
   setRemoteDescription() { return Promise.resolve(); }
   addIceCandidate() { return Promise.resolve(); }
   addTrack() { return {}; }
+  addTransceiver() { return {}; }
   getSenders() { return []; }
   close() {}
   addEventListener() {}

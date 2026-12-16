@@ -3,6 +3,7 @@ import { SmbProtocol } from '../../../src/smb/smbProtocol'
 import { SfuWhipResource } from '../../../src/whip/sfu/sfuWhipResource'
 import { BroadcasterClient } from '../../../src/broadcasterClient'
 import { expect } from 'chai'
+import { parse } from 'sdp-transform'
 
 const SDP = "v=0\r\n" +
   "o=- 3125943358136748722 2 IN IP4 127.0.0.1\r\n" +
@@ -177,6 +178,53 @@ const SDP = "v=0\r\n" +
   "a=ssrc:2484338656 cname:wlcEKuJOsdPyf0rd\r\n" +
   "a=ssrc:2484338656 msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg fe404de6-a422-4d48-b387-661489b9aeec\r\n";
 
+// VP8-only video m-line with no RTX: no "rtx/90000" rtpmap and no "apt=" fmtp,
+// and a single video SSRC (no FID ssrc-group).
+const SDP_VP8_NO_RTX = "v=0\r\n" +
+  "o=- 3125943358136748722 2 IN IP4 127.0.0.1\r\n" +
+  "s=-\r\n" +
+  "t=0 0\r\n" +
+  "a=group:BUNDLE 0 1\r\n" +
+  "a=msid-semantic: WMS nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg\r\n" +
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" +
+  "c=IN IP4 0.0.0.0\r\n" +
+  "a=rtcp:9 IN IP4 0.0.0.0\r\n" +
+  "a=ice-ufrag:FfqY\r\n" +
+  "a=ice-pwd:jm9+mJGbRVvm0GHPm0zYCiR9\r\n" +
+  "a=fingerprint:sha-256 B0:53:33:06:5B:2F:03:AD:C5:2D:59:B8:96:74:9F:19:39:76:38:76:F0:BD:1B:38:52:D3:C8:25:6E:45:39:D7\r\n" +
+  "a=setup:actpass\r\n" +
+  "a=mid:0\r\n" +
+  "a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\n" +
+  "a=sendonly\r\n" +
+  "a=msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg a630b901-5e8e-4963-83f2-0c220aa18b6e\r\n" +
+  "a=rtcp-mux\r\n" +
+  "a=rtpmap:111 opus/48000/2\r\n" +
+  "a=fmtp:111 minptime=10;useinbandfec=1\r\n" +
+  "a=ssrc:1719004830 cname:wlcEKuJOsdPyf0rd\r\n" +
+  "a=ssrc:1719004830 msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg a630b901-5e8e-4963-83f2-0c220aa18b6e\r\n" +
+  "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n" +
+  "c=IN IP4 0.0.0.0\r\n" +
+  "a=rtcp:9 IN IP4 0.0.0.0\r\n" +
+  "a=ice-ufrag:FfqY\r\n" +
+  "a=ice-pwd:jm9+mJGbRVvm0GHPm0zYCiR9\r\n" +
+  "a=fingerprint:sha-256 B0:53:33:06:5B:2F:03:AD:C5:2D:59:B8:96:74:9F:19:39:76:38:76:F0:BD:1B:38:52:D3:C8:25:6E:45:39:D7\r\n" +
+  "a=setup:actpass\r\n" +
+  "a=mid:1\r\n" +
+  "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\n" +
+  "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n" +
+  "a=sendonly\r\n" +
+  "a=msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg fe404de6-a422-4d48-b387-661489b9aeec\r\n" +
+  "a=rtcp-mux\r\n" +
+  "a=rtcp-rsize\r\n" +
+  "a=rtpmap:96 VP8/90000\r\n" +
+  "a=rtcp-fb:96 goog-remb\r\n" +
+  "a=rtcp-fb:96 transport-cc\r\n" +
+  "a=rtcp-fb:96 ccm fir\r\n" +
+  "a=rtcp-fb:96 nack\r\n" +
+  "a=rtcp-fb:96 nack pli\r\n" +
+  "a=ssrc:802171845 cname:wlcEKuJOsdPyf0rd\r\n" +
+  "a=ssrc:802171845 msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg fe404de6-a422-4d48-b387-661489b9aeec\r\n";
+
 const ENDPOINT_DESCRIPTION = '{"audio":{"payload-type":{"channels":2,"clockrate":48000,"id":111,"name":"opus","parameters":{"minptime":"10","useinbandfec":"1"},"rtcp-fbs":[]},"rtp-hdrexts":[{"id":1,"uri":"urn:ietf:params:rtp-hdrext:ssrc-audio-level"},{"id":3,"uri":"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"}],"ssrcs":[1202833541]},"bundle-transport":{"dtls":{"hash":"C6:7E:28:15:15:EE:94:27:97:B2:2E:FB:C9:0F:F9:10:98:F6:D4:93:FA:6E:BD:C9:C9:83:EB:F9:6C:FD:F2:44","setup":"actpass","type":"sha-256"},"ice":{"candidates":[{"component":1,"foundation":"388263418592","generation":0,"ip":"10.247.169.157","network":1,"port":15624,"priority":142541055,"protocol":"udp","type":"host"}],"pwd":"5hjxS4H1Lu853HWahE52d4TW","ufrag":"s4VRnuPHoTgTT2"},"rtcp-mux":true},"video":{"payload-types":[{"clockrate":90000,"id":100,"name":"VP8","parameters":{},"rtcp-fbs":[{"type":"goog-remb"},{"type":"nack"},{"subtype":"pli","type":"nack"}]},{"clockrate":90000,"id":96,"name":"rtx","parameters":{"apt":"100"},"rtcp-fbs":[]}],"rtp-hdrexts":[{"id":3,"uri":"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"},{"id":4,"uri":"urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"}],"ssrc-attributes":[],"ssrc-groups":[],"ssrcs":[871456177]}}';
 const SMB_ORIGIN_URL = 'http://localhost:8080/conferences/';
 const SMB_EDGE_URL = 'http://localhost:8081/conferences/';
@@ -200,7 +248,9 @@ describe('SfuWhipResource tests', () => {
     when(smbProtocol.getConferences(anyString())).thenResolve([]);
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Clear the channel health timer started by connect()
+    await sfuWhipResource?.destroy();
     reset(broadcasterClient);
     reset(smbProtocol);
   })
@@ -218,5 +268,49 @@ describe('SfuWhipResource tests', () => {
 
     const sdpAnswer = await sfuWhipResource?.sdpAnswer();
     expect(sdpAnswer).not.eq(undefined);
+
+    // VP8 (96) with RTX (97, apt=96): the answer keeps both payload types
+    const video = parse(sdpAnswer!).media.find(media => media.type === 'video');
+    expect(video).not.eq(undefined);
+    expect(video!.payloads).eq('96 97');
+    expect(video!.rtp.map(rtp => rtp.payload)).to.have.members([96, 97]);
+    expect(video!.rtp.find(rtp => rtp.payload === 97)?.codec).eq('rtx');
+    expect(video!.fmtp.find(fmtp => fmtp.payload === 97)?.config).eq('apt=96');
+  });
+
+  it('connect, VP8 offer without RTX', async () => {
+    const resource = new SfuWhipResource(() => instance(smbProtocol), SDP_VP8_NO_RTX, 'channelId');
+    resource.setOriginSfuUrl(SMB_ORIGIN_URL);
+    resource.assignBroadcasterClients([{
+      client: instance(broadcasterClient),
+      sfuUrl: SMB_EDGE_URL
+    }]);
+
+    try {
+      let connectError: unknown = undefined;
+      try {
+        await resource.connect();
+      } catch (e) {
+        connectError = e;
+      }
+      expect(connectError).eq(undefined);
+
+      const sdpAnswer = await resource.sdpAnswer();
+      expect(sdpAnswer).not.eq(undefined);
+
+      const video = parse(sdpAnswer).media.find(media => media.type === 'video');
+      expect(video).not.eq(undefined);
+      // sdp-transform parses a single-payload m-line's payloads as a number
+      expect(String(video!.payloads)).eq('96');
+      expect(video!.rtp.map(rtp => rtp.payload)).to.deep.eq([96]);
+      expect(video!.rtp[0].codec).eq('VP8');
+      expect(video!.rtp.some(rtp => rtp.codec.toLowerCase() === 'rtx')).eq(false);
+      expect((video!.fmtp ?? []).some(fmtp => fmtp.config.startsWith('apt='))).eq(false);
+      expect((video!.fmtp ?? []).every(fmtp => fmtp.payload === 96)).eq(true);
+      expect(video!.rtcpFb!.map(rtcpFb => `${rtcpFb.payload} ${rtcpFb.type}${rtcpFb.subtype ? ' ' + rtcpFb.subtype : ''}`))
+        .to.deep.eq(['96 goog-remb', '96 nack', '96 nack pli']);
+    } finally {
+      await resource.destroy();
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { WHIPClient } from '../src/index'
-import { anyString, mock, reset, when, instance, verify, anything, strictEqual } from 'ts-mockito'
+import { anyString, mock, reset, when, instance, verify, anything, strictEqual, capture } from 'ts-mockito'
+import { expect } from 'chai'
 import { WHIPProtocol } from '../src/WHIPProtocol';
 
 const dummySdpOffer: RTCSessionDescription = new RTCSessionDescription({
@@ -404,7 +405,7 @@ describe('WHIP Client', () => {
                 instance(mediaStreamVideoTrack)
             ]);
 
-        when(rtcPeerConnection.createOffer(anything()))
+        when(rtcPeerConnection.createOffer())
             .thenResolve(dummySdpOffer);
 
         when(rtcPeerConnection.localDescription)
@@ -427,7 +428,7 @@ describe('WHIP Client', () => {
         when(response.headers)
             .thenReturn(responseHeaders);
 
-        when(rtcPeerConnectionNoTrickleICE.createOffer(anything()))
+        when(rtcPeerConnectionNoTrickleICE.createOffer())
             .thenResolve(dummySdpOffer);
 
         when(rtcPeerConnectionNoTrickleICE.localDescription)
@@ -455,6 +456,20 @@ describe('WHIP Client', () => {
 
         verify(whipProtocol.sendOffer(anything(), anything(), anything()))
             .once();
+    });
+
+    it('Adds each track as a sendonly transceiver and never uses addTrack', async () => {
+        await whipClient.ingest(instance(mediaStream));
+
+        const [audioTrack, audioInit] = capture(rtcPeerConnection.addTransceiver).first();
+        const [videoTrack, videoInit] = capture(rtcPeerConnection.addTransceiver).second();
+        expect(audioTrack).to.equal(instance(mediaStreamAudioTrack));
+        expect(videoTrack).to.equal(instance(mediaStreamVideoTrack));
+        expect((audioInit as RTCRtpTransceiverInit).direction).to.equal('sendonly');
+        expect((videoInit as RTCRtpTransceiverInit).direction).to.equal('sendonly');
+        expect((audioInit as RTCRtpTransceiverInit).streams).to.deep.equal([instance(mediaStream)]);
+        verify(rtcPeerConnection.addTransceiver(anything(), anything())).twice();
+        verify(rtcPeerConnection.addTrack(anything(), anything())).never();
     });
 
     it('Sends offer when all candidates are gathered if noTrickleICE is forced', async () => {

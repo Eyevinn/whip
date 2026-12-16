@@ -208,11 +208,9 @@ export class WHIPClient extends EventEmitter {
   private async startSdpExchange(): Promise<void> {
     // https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity
     // 
-    // Client peer creates an offer
-    const sdpOffer = await this.peer.createOffer({
-      offerToReceiveAudio: false,
-      offerToReceiveVideo: false,
-    });
+    // Client peer creates an offer. The media sections are sendonly because the
+    // transceivers are created as sendonly in ingest(); no legacy offer options needed.
+    const sdpOffer = await this.peer.createOffer();
 
     const parsedOffer: SessionDescription | undefined = sdpOffer.sdp && parse(sdpOffer.sdp);
     if (!parsedOffer) {
@@ -355,9 +353,16 @@ export class WHIPClient extends EventEmitter {
     if (!this.peer) {
       this.initPeer();
     }
+    // WHIP is ingest only (RFC 9725, section 4.2): the offer SHOULD use "sendonly".
+    // addTrack() creates "sendrecv" transceivers and relies on the legacy
+    // offerToReceive* options to downgrade them, which WebKit-based browsers do not
+    // honour, so create explicit sendonly transceivers instead.
     mediaStream
       .getTracks()
-      .forEach((track) => this.peer.addTrack(track, mediaStream));
+      .forEach((track) => this.peer.addTransceiver(track, {
+        direction: 'sendonly',
+        streams: [mediaStream],
+      }));
 
     // Unless app has forced not to use Trickle ICE we need
     // check whether the endpoint has PATCH as allowed method

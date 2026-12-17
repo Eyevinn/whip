@@ -53,6 +53,12 @@ The following environment variables are read to override default values:
 - `SFU_CONFIG_FILE`: Used to configure the path to the local json file. Default value is `../../sfu-config.json`.
 - `RESOURCE_MANAGER_URL`: URI to resource manager API. If not set, application will import sfu config data from local json.
 - `WHIP_SERVER_TERRITORY`: The territory of the application, using two-lettered country codes. E.g `SE` or `DK`.
+- `SFU_HEALTH_CHECK_INITIAL_DELAY_MS`: (default: 15000 ms): Delay after an SFU channel is connected before its first health check, giving ICE time to connect.
+- `SFU_HEALTH_CHECK_INTERVAL_MS`: (default: 10000 ms): Interval between subsequent SFU channel health checks.
+
+Non-numeric or non-positive values for the two health-check variables fall back to the default.
+
+The SFU's conference inactivity timeout (`mixerInactivityTimeoutMs` in the SFU configuration) is set in the SFU deployment, not by this server. It must be longer than the time edge re-establishment can take, which is about 3 x `SFU_HEALTH_CHECK_INTERVAL_MS` plus allocation time. 60000 ms is the recommended minimum; the local development config in `tools/config.json` uses that value.
 
 ## Usage (WebRTC Broadcasting)
 

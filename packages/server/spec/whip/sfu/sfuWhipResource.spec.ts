@@ -1,5 +1,5 @@
-import { mock, reset, instance, when, anything, verify, anyString } from 'ts-mockito'
-import { SmbProtocol } from '../../../src/smb/smbProtocol'
+import { mock, reset, instance, when, anything, verify, anyString, capture } from 'ts-mockito'
+import { SmbProtocol, SmbEndpointDescription } from '../../../src/smb/smbProtocol'
 import { SfuWhipResource } from '../../../src/whip/sfu/sfuWhipResource'
 import { BroadcasterClient } from '../../../src/broadcasterClient'
 import { expect } from 'chai'
@@ -177,6 +177,52 @@ const SDP = "v=0\r\n" +
   "a=ssrc:2484338656 cname:wlcEKuJOsdPyf0rd\r\n" +
   "a=ssrc:2484338656 msid:nBMIpOJLdfkNjudsR17FxgUxBVVElIyGvZLg fe404de6-a422-4d48-b387-661489b9aeec\r\n";
 
+const MULTI_SESSION_HEADER = (mids: string[]) => "v=0\r\n" +
+  "o=- 4215775240449105457 2 IN IP4 127.0.0.1\r\n" +
+  "s=-\r\n" +
+  "t=0 0\r\n" +
+  `a=group:BUNDLE ${mids.join(' ')}\r\n` +
+  "a=msid-semantic: WMS\r\n";
+
+const MEDIA_TRANSPORT = (mid: string) =>
+  "c=IN IP4 0.0.0.0\r\n" +
+  "a=rtcp:9 IN IP4 0.0.0.0\r\n" +
+  "a=ice-ufrag:FfqY\r\n" +
+  "a=ice-pwd:jm9+mJGbRVvm0GHPm0zYCiR9\r\n" +
+  "a=fingerprint:sha-256 B0:53:33:06:5B:2F:03:AD:C5:2D:59:B8:96:74:9F:19:39:76:38:76:F0:BD:1B:38:52:D3:C8:25:6E:45:39:D7\r\n" +
+  "a=setup:actpass\r\n" +
+  `a=mid:${mid}\r\n`;
+
+const audioMLine = (mid: string, ssrc?: number, msid?: string) =>
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" +
+  MEDIA_TRANSPORT(mid) +
+  "a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\n" +
+  "a=sendonly\r\n" +
+  "a=rtcp-mux\r\n" +
+  "a=rtpmap:111 opus/48000/2\r\n" +
+  "a=fmtp:111 minptime=10;useinbandfec=1\r\n" +
+  (ssrc !== undefined ?
+    `a=ssrc:${ssrc} cname:wlcEKuJOsdPyf0rd\r\n` +
+    `a=ssrc:${ssrc} msid:${msid}\r\n` : '');
+
+const videoMLine = (mid: string, mainSsrc: number, rtxSsrc: number, msid: string) =>
+  "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n" +
+  MEDIA_TRANSPORT(mid) +
+  "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\n" +
+  "a=sendonly\r\n" +
+  "a=rtcp-mux\r\n" +
+  "a=rtcp-rsize\r\n" +
+  "a=rtpmap:96 VP8/90000\r\n" +
+  "a=rtcp-fb:96 goog-remb\r\n" +
+  "a=rtcp-fb:96 nack\r\n" +
+  "a=rtpmap:97 rtx/90000\r\n" +
+  "a=fmtp:97 apt=96\r\n" +
+  `a=ssrc-group:FID ${mainSsrc} ${rtxSsrc}\r\n` +
+  `a=ssrc:${mainSsrc} cname:wlcEKuJOsdPyf0rd\r\n` +
+  `a=ssrc:${mainSsrc} msid:${msid}\r\n` +
+  `a=ssrc:${rtxSsrc} cname:wlcEKuJOsdPyf0rd\r\n` +
+  `a=ssrc:${rtxSsrc} msid:${msid}\r\n`;
+
 const ENDPOINT_DESCRIPTION = '{"audio":{"payload-type":{"channels":2,"clockrate":48000,"id":111,"name":"opus","parameters":{"minptime":"10","useinbandfec":"1"},"rtcp-fbs":[]},"rtp-hdrexts":[{"id":1,"uri":"urn:ietf:params:rtp-hdrext:ssrc-audio-level"},{"id":3,"uri":"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"}],"ssrcs":[1202833541]},"bundle-transport":{"dtls":{"hash":"C6:7E:28:15:15:EE:94:27:97:B2:2E:FB:C9:0F:F9:10:98:F6:D4:93:FA:6E:BD:C9:C9:83:EB:F9:6C:FD:F2:44","setup":"actpass","type":"sha-256"},"ice":{"candidates":[{"component":1,"foundation":"388263418592","generation":0,"ip":"10.247.169.157","network":1,"port":15624,"priority":142541055,"protocol":"udp","type":"host"}],"pwd":"5hjxS4H1Lu853HWahE52d4TW","ufrag":"s4VRnuPHoTgTT2"},"rtcp-mux":true},"video":{"payload-types":[{"clockrate":90000,"id":100,"name":"VP8","parameters":{},"rtcp-fbs":[{"type":"goog-remb"},{"type":"nack"},{"subtype":"pli","type":"nack"}]},{"clockrate":90000,"id":96,"name":"rtx","parameters":{"apt":"100"},"rtcp-fbs":[]}],"rtp-hdrexts":[{"id":3,"uri":"http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"},{"id":4,"uri":"urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"}],"ssrc-attributes":[],"ssrc-groups":[],"ssrcs":[871456177]}}';
 const SMB_ORIGIN_URL = 'http://localhost:8080/conferences/';
 const SMB_EDGE_URL = 'http://localhost:8081/conferences/';
@@ -218,5 +264,75 @@ describe('SfuWhipResource tests', () => {
 
     const sdpAnswer = await sfuWhipResource?.sdpAnswer();
     expect(sdpAnswer).not.eq(undefined);
+  });
+
+  const connectWithOffer = async (offer: string): Promise<SmbEndpointDescription> => {
+    // Return a fresh description per allocation so that the edge endpoint setup cannot
+    // mutate the object captured for the ingest endpoint
+    when(smbProtocol.allocateEndpoint(anyString(), anything(), anything(), anything(), anything(), anything()))
+      .thenCall(async () => JSON.parse(ENDPOINT_DESCRIPTION));
+    const resource = new SfuWhipResource(() => instance(smbProtocol), offer, 'channelId');
+    resource.setOriginSfuUrl(SMB_ORIGIN_URL);
+    resource.assignBroadcasterClients([{
+      client: instance(broadcasterClient),
+      sfuUrl: SMB_EDGE_URL
+    }]);
+    await resource.connect();
+
+    const captor = capture(smbProtocol.configureEndpoint);
+    let ingestDescription: SmbEndpointDescription | undefined = undefined;
+    for (let i = 0; ; i++) {
+      let call;
+      try {
+        call = captor.byCallIndex(i);
+      } catch (_) {
+        break; // no more configureEndpoint calls
+      }
+      const [smbUrl, , endpointId, description] = call;
+      if (smbUrl === SMB_ORIGIN_URL && endpointId === 'ingest') {
+        ingestDescription = description;
+      }
+    }
+    expect(ingestDescription).not.eq(undefined);
+    return ingestDescription!;
+  };
+
+  it('connect, aggregates audio SSRCs from all audio m-lines for ingest', async () => {
+    const offer = MULTI_SESSION_HEADER(['0', '1', '2']) +
+      videoMLine('0', 1001, 1002, 'videoStream videoTrack') +
+      audioMLine('1', 2001, 'audioStream audioTrack1') +
+      audioMLine('2', 2002, 'audioStream audioTrack2');
+
+    const ingest = await connectWithOffer(offer);
+    expect(ingest.audio?.ssrcs).to.deep.equal([2001, 2002]);
+    expect(ingest.video?.streams).to.deep.equal([
+      { sources: [{ main: 1001, feedback: 1002 }], id: 'videoStream', content: 'video' }
+    ]);
+  });
+
+  it('connect, aggregates video streams from all video m-lines for ingest', async () => {
+    const offer = MULTI_SESSION_HEADER(['0', '1', '2']) +
+      audioMLine('0', 2001, 'audioStream audioTrack') +
+      videoMLine('1', 1001, 1002, 'videoStreamA videoTrackA') +
+      videoMLine('2', 3001, 3002, 'videoStreamB videoTrackB');
+
+    const ingest = await connectWithOffer(offer);
+    expect(ingest.audio?.ssrcs).to.deep.equal([2001]);
+    expect(ingest.video?.streams).to.deep.equal([
+      { sources: [{ main: 1001, feedback: 1002 }], id: 'videoStreamA', content: 'video' },
+      { sources: [{ main: 3001, feedback: 3002 }], id: 'videoStreamB', content: 'video' }
+    ]);
+  });
+
+  it('connect, skips audio m-line without a=ssrc lines', async () => {
+    const offer = MULTI_SESSION_HEADER(['0', '1']) +
+      audioMLine('0') +
+      videoMLine('1', 1001, 1002, 'videoStream videoTrack');
+
+    const ingest = await connectWithOffer(offer);
+    expect(ingest.audio?.ssrcs).to.deep.equal([]);
+    expect(ingest.video?.streams).to.deep.equal([
+      { sources: [{ main: 1001, feedback: 1002 }], id: 'videoStream', content: 'video' }
+    ]);
   });
 });

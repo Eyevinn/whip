@@ -410,16 +410,34 @@ export class SfuWhipResource implements WhipResource {
     transport.ice.pwd = offerMediaDescription.icePwd || parsedOffer.icePwd;
     transport.ice.candidates = [];
 
+    // Aggregate SSRCs across all audio and video m-lines. The SFU ingest endpoint has a
+    // single audio ssrc list and a single video stream list, so every m-line appends to them.
+    if (endpointDescription.audio) {
+      endpointDescription.audio.ssrcs = [];
+    }
+    // Video streams are keyed by msid stream id across all video m-lines
+    const streamsMap = new Map<string, SmbVideoStream>();
+
     for (let media of parsedOffer.media) {
+      if (media.type !== 'audio' && media.type !== 'video') {
+        continue;
+      }
+      if (!media.ssrcs) {
+        console.log(`Skipping ${media.type} m-line (mid ${media.mid}) without a=ssrc lines`);
+        continue;
+      }
+
       if (media.type === 'audio') {
-        endpointDescription.audio.ssrcs = [];
+        if (!endpointDescription.audio) {
+          continue;
+        }
         media.ssrcs.filter(ssrc => ssrc.attribute === 'msid')
           .forEach(ssrc => endpointDescription.audio.ssrcs.push(parseInt(`${ssrc.id}`)));
 
       } else if (media.type === 'video') {
-        endpointDescription.video.streams = [];
-
-        let streamsMap = new Map<string, SmbVideoStream>();
+        if (!endpointDescription.video) {
+          continue;
+        }
         media.ssrcs
           .filter(ssrc => ssrc.attribute === 'msid' && ssrc.value)
           .forEach(ssrc => {
@@ -456,16 +474,26 @@ export class SfuWhipResource implements WhipResource {
               }];
             }
           });
-
-          streamsMap.forEach((value) => endpointDescription.video.streams.push(value));
       }
+    }
+
+    if (endpointDescription.video) {
+      endpointDescription.video.streams = [];
+      streamsMap.forEach((value) => endpointDescription.video.streams.push(value));
     }
 
     // Add information from the negotiated answer to the SFU endpoint description
     const parsedAnswer = parse(this.answer);
 
+    let firstAudioPayloadType: number | undefined = undefined;
     for (let media of parsedAnswer.media) {
       if (media.type === 'audio') {
+        if (firstAudioPayloadType === undefined) {
+          firstAudioPayloadType = media.rtp[0].payload;
+        } else if (media.rtp[0].payload !== firstAudioPayloadType) {
+          console.warn(`Audio m-lines negotiated different Opus payload types (${firstAudioPayloadType} and ${media.rtp[0].payload}), ` +
+            `the SFU ingest endpoint supports a single audio payload type, using ${media.rtp[0].payload}`);
+        }
         endpointDescription.audio["payload-type"].id = media.rtp[0].payload;
         endpointDescription.audio["rtp-hdrexts"] = [];
         media.ext && media.ext.forEach(ext => endpointDescription.audio["rtp-hdrexts"].push({ id: ext.value, uri: ext.uri }));

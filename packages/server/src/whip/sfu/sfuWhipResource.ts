@@ -7,6 +7,20 @@ import { ISmbProtocol } from "../../smb/ISmbProtocol";
 import { clearTimeout } from "timers";
 import { BroadcasterClientSfuPair } from '../../broadcasterClient';
 
+const DEFAULT_SFU_HEALTH_CHECK_INITIAL_DELAY_MS = 15000;
+const DEFAULT_SFU_HEALTH_CHECK_INTERVAL_MS = 10000;
+
+function positiveOrDefault(value: number, defaultValue: number): number {
+  return Number.isFinite(value) && value > 0 ? value : defaultValue;
+}
+
+const SFU_HEALTH_CHECK_INITIAL_DELAY_MS = positiveOrDefault(
+  process.env.SFU_HEALTH_CHECK_INITIAL_DELAY_MS ? parseInt(process.env.SFU_HEALTH_CHECK_INITIAL_DELAY_MS) : DEFAULT_SFU_HEALTH_CHECK_INITIAL_DELAY_MS,
+  DEFAULT_SFU_HEALTH_CHECK_INITIAL_DELAY_MS);
+const SFU_HEALTH_CHECK_INTERVAL_MS = positiveOrDefault(
+  process.env.SFU_HEALTH_CHECK_INTERVAL_MS ? parseInt(process.env.SFU_HEALTH_CHECK_INTERVAL_MS) : DEFAULT_SFU_HEALTH_CHECK_INTERVAL_MS,
+  DEFAULT_SFU_HEALTH_CHECK_INTERVAL_MS);
+
 interface EgressResource {
   broadcasterClientSfuPair: BroadcasterClientSfuPair;
   sfuResourceId?: string;
@@ -67,7 +81,7 @@ export class SfuWhipResource implements WhipResource {
     // Delay the first health check to give ICE time to connect before evaluating state
     this.channelHealthTimeout = setTimeout(() => {
       this.checkChannelHealth();
-    }, 15000);
+    }, SFU_HEALTH_CHECK_INITIAL_DELAY_MS);
   }
 
   private async checkChannelHealth() {
@@ -103,7 +117,7 @@ export class SfuWhipResource implements WhipResource {
 
     this.channelHealthTimeout = setTimeout(() => {
       this.checkChannelHealth();
-    }, 10000);
+    }, SFU_HEALTH_CHECK_INTERVAL_MS);
   }
 
   private createAnswer(endpointDescription: SmbEndpointDescription) {

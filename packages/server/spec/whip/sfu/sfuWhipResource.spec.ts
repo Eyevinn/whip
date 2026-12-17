@@ -219,4 +219,32 @@ describe('SfuWhipResource tests', () => {
     const sdpAnswer = await sfuWhipResource?.sdpAnswer();
     expect(sdpAnswer).not.eq(undefined);
   });
+
+  it('connect rejects when edge SFU endpoint configuration fails', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    when(smbProtocol.configureEndpoint(SMB_EDGE_URL, 'edgeId', anyString(), anything()))
+      .thenReject(new Error('edge configure failed'));
+
+    try {
+      let error: unknown = undefined;
+      try {
+        await sfuWhipResource?.connect();
+      } catch (e) {
+        error = e;
+      }
+      expect(error).to.be.instanceOf(Error);
+      expect((error as Error).message).to.eq('edge configure failed');
+
+      // Let any stray rejected promises surface before checking
+      await new Promise(resolve => setImmediate(resolve));
+      expect(unhandled).to.deep.eq([]);
+
+      verify(broadcasterClient.createChannel(anything(), anything(), anything())).never();
+    } finally {
+      process.removeListener('unhandledRejection', onUnhandled);
+    }
+  });
 });

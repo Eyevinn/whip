@@ -301,7 +301,7 @@ export class SfuWhipResource implements WhipResource {
     
     console.log(`Configuring origin edge with\n${JSON.stringify(originEdgeEndpointDesc)}`);
 
-    this.smbProtocol.configureEndpoint(this.smbOriginUrl, this.sfuOriginResourceId, originEdgeEndpointId, originEdgeEndpointDesc);
+    await this.smbProtocol.configureEndpoint(this.smbOriginUrl, this.sfuOriginResourceId, originEdgeEndpointId, originEdgeEndpointDesc);
 
     return this.sfuOriginResourceId;
   }
@@ -379,8 +379,10 @@ export class SfuWhipResource implements WhipResource {
     console.log(`Configuring edge with\n${JSON.stringify(originEndpointDesc)}`);
     console.log(`Configuring origin with\n${JSON.stringify(edgeEndpointDesc)}`);
 
-    this.smbProtocol.configureEndpoint(smbEdgeUrl, sfuEdgeResourceId, 'forward_edge_in', originEndpointDesc);
-    this.smbProtocol.configureEndpoint(this.smbOriginUrl, this.sfuOriginResourceId, originOutEndpointId, edgeEndpointDesc);
+    await Promise.all([
+      this.smbProtocol.configureEndpoint(smbEdgeUrl, sfuEdgeResourceId, 'forward_edge_in', originEndpointDesc),
+      this.smbProtocol.configureEndpoint(this.smbOriginUrl, this.sfuOriginResourceId, originOutEndpointId, edgeEndpointDesc)
+    ]);
 
     return sfuEdgeResourceId;
   }

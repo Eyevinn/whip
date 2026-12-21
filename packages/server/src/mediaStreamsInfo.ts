@@ -14,6 +14,12 @@ export interface MediaStreamsInfoSsrcGroup {
 export interface MediaStreamsInfo {
   audio: {
     ssrcs: MediaStreamsInfoSsrc[];
+    /**
+     * The publisher's Opus fmtp config string from the WHIP offer, unchanged,
+     * e.g. `minptime=10;sprop-stereo=1;stereo=1;useinbandfec=1`.
+     * Unset when the offer has no Opus payload or no fmtp for it.
+     */
+    fmtp?: string;
   },
   video: {
     ssrcs: MediaStreamsInfoSsrc[];

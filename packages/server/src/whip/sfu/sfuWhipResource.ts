@@ -511,10 +511,19 @@ export class SfuWhipResource implements WhipResource {
   private extractMediaStreams(parsedOffer: SessionDescription) {
     let audioMediaStreams = new Map<string, MediaStreamsInfoSsrc>();
     let videoMediaStreams = new Map<string, MediaStreamsInfoSsrc>();
+    let firstAudioSeen = false;
 
     for (let media of parsedOffer.media) {
       if (media.type !== 'audio' && media.type !== 'video') {
         continue;
+      }
+      if (media.type === 'audio' && !firstAudioSeen) {
+        firstAudioSeen = true;
+        const opus = media.rtp.find(rtp => rtp.codec.toLowerCase() === 'opus');
+        const opusFmtp = opus && media.fmtp && media.fmtp.find(fmtp => fmtp.payload === opus.payload);
+        if (opusFmtp) {
+          this.mediaStreams.audio.fmtp = opusFmtp.config;
+        }
       }
       if (media.type === 'video') {
         if (!media.rtp.some(rtp => rtp.codec === 'VP8')) {

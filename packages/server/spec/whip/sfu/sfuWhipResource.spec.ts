@@ -1,8 +1,9 @@
-import { mock, reset, instance, when, anything, verify, anyString } from 'ts-mockito'
+import { mock, reset, instance, when, anything, verify, anyString, capture } from 'ts-mockito'
 import { SmbProtocol } from '../../../src/smb/smbProtocol'
 import { SfuWhipResource } from '../../../src/whip/sfu/sfuWhipResource'
 import { BroadcasterClient } from '../../../src/broadcasterClient'
 import { expect } from 'chai'
+import { MediaStreamsInfo } from '../../../src/mediaStreamsInfo'
 
 const SDP = "v=0\r\n" +
   "o=- 3125943358136748722 2 IN IP4 127.0.0.1\r\n" +
@@ -218,5 +219,52 @@ describe('SfuWhipResource tests', () => {
 
     const sdpAnswer = await sfuWhipResource?.sdpAnswer();
     expect(sdpAnswer).not.eq(undefined);
+  });
+
+  describe('Opus fmtp forwarding to egress channel registration', () => {
+    const ORIGINAL_FMTP_LINE = 'a=fmtp:111 minptime=10;useinbandfec=1\r\n';
+    const STEREO_FMTP = 'minptime=10;sprop-stereo=1;stereo=1;useinbandfec=1';
+
+    async function connectWithOffer(offer: string) {
+      const resource = new SfuWhipResource(() => instance(smbProtocol), offer, 'channelId');
+      resource.setOriginSfuUrl(SMB_ORIGIN_URL);
+      resource.assignBroadcasterClients([{
+        client: instance(broadcasterClient),
+        sfuUrl: SMB_EDGE_URL
+      }]);
+      await resource.connect();
+      const [, , registered] = capture(broadcasterClient.createChannel).last();
+      return { resource, registered: registered as MediaStreamsInfo };
+    }
+
+    it('forwards the publisher Opus fmtp unchanged', async () => {
+      expect(SDP).to.contain(ORIGINAL_FMTP_LINE);
+      const offer = SDP.replace(ORIGINAL_FMTP_LINE, `a=fmtp:111 ${STEREO_FMTP}\r\n`);
+      const { resource, registered } = await connectWithOffer(offer);
+
+      expect(resource.getMediaStreams().audio.fmtp).to.equal(STEREO_FMTP);
+      expect(registered.audio.fmtp).to.equal(STEREO_FMTP);
+      expect(registered.audio.ssrcs).to.have.length(1);
+
+      const sdpAnswer = await resource.sdpAnswer();
+      expect(sdpAnswer).to.contain(`a=fmtp:111 ${STEREO_FMTP}\r\n`);
+    });
+
+    it('leaves fmtp unset when the offer has no Opus fmtp line', async () => {
+      const { registered: baseline } = await connectWithOffer(SDP);
+      expect(baseline.audio.fmtp).to.equal('minptime=10;useinbandfec=1');
+
+      const offer = SDP.replace(ORIGINAL_FMTP_LINE, '');
+      const { resource, registered } = await connectWithOffer(offer);
+
+      expect(resource.getMediaStreams().audio.fmtp).to.equal(undefined);
+      expect(registered.audio).to.not.have.property('fmtp');
+      const { fmtp: _ignored, ...baselineAudio } = baseline.audio;
+      expect(registered.audio).to.deep.equal(baselineAudio);
+      expect(registered.video).to.deep.equal(baseline.video);
+
+      const sdpAnswer = await resource.sdpAnswer();
+      expect(sdpAnswer).to.not.match(/a=fmtp:111 /);
+    });
   });
 });

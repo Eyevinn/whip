@@ -215,32 +215,11 @@ export class SfuWhipResource implements WhipResource {
   }
 
   private async setupOriginAsEdge(ingestorOffer: SessionDescription): Promise<string> {
-    let audioSsrc: string | undefined = undefined;
-    let videoMainSsrc: string | undefined = undefined;
-    let videoRtxSsrc: string | undefined = undefined;
-    let videoMediaStream: string | undefined = undefined;
+    const offerAudio = ingestorOffer.media.find(element => element.type === 'audio');
+    const offerVideo = ingestorOffer.media.find(element => element.type === 'video');
+    const { audioSsrcs, videoStreams } = this.extractOfferSsrcs(ingestorOffer);
 
-    let offerAudio = ingestorOffer.media.find(element => element.type === 'audio');
-    if (offerAudio && offerAudio.ssrcs) {
-      audioSsrc = offerAudio.ssrcs.at(0)?.id.toString();
-    }
-
-    let offerVideo = ingestorOffer.media.find(element => element.type === 'video');
-    if (offerVideo && offerVideo.ssrcs) {
-      let ssrcs = offerVideo.ssrcs.filter(element => element.attribute === 'msid' && element.value);
-      videoMainSsrc = ssrcs.at(0)?.id.toString();
-      videoRtxSsrc = ssrcs.at(1) && ssrcs.at(1).id.toString();
-
-      let mainMsid = ssrcs.filter(element => element.id == videoMainSsrc);
-      if (mainMsid.length !== 0) {
-        let msidSplit = mainMsid[0].value.split(' ');
-        if (msidSplit.length === 2) {
-          videoMediaStream = msidSplit[0];
-        }
-      }
-    }
-
-    console.log(`Edge forward audio ${audioSsrc}, video ${videoMainSsrc} ${videoRtxSsrc} ${videoMediaStream}`);
+    console.log(`Edge forward audio ${JSON.stringify(audioSsrcs)}, video ${JSON.stringify(videoStreams)}`);
     const originEdgeEndpointId = 'origin_edge_out';
     const originEdgeEndpointDesc = await this.smbProtocol.allocateEndpoint(
       this.smbOriginUrl,
@@ -251,7 +230,7 @@ export class SfuWhipResource implements WhipResource {
       false);
 
     if (offerAudio) {
-      originEdgeEndpointDesc.audio.ssrcs = [parseInt(audioSsrc)];
+      originEdgeEndpointDesc.audio.ssrcs = audioSsrcs;
     }
 
     if (offerVideo) {
@@ -275,30 +254,10 @@ export class SfuWhipResource implements WhipResource {
           };
         });
       });
+
+      originEdgeEndpointDesc.video.streams = videoStreams;
     }
 
-    if (offerVideo && videoMainSsrc && videoMediaStream) {
-      if (videoRtxSsrc) {
-        let videoStreamId = offerVideo.ssrcs.at
-
-        originEdgeEndpointDesc.video.streams = [
-          {
-            sources: [{ main: parseInt(videoMainSsrc), feedback: parseInt(videoRtxSsrc) }],
-            id: videoMediaStream,
-            content: 'video'
-          }
-        ];
-      } else {
-        originEdgeEndpointDesc.video.streams = [
-          {
-            sources: [{ main: parseInt(videoMainSsrc) }],
-            id: videoMediaStream,
-            content: 'video'
-          }
-        ];
-      }
-    }
-    
     console.log(`Configuring origin edge with\n${JSON.stringify(originEdgeEndpointDesc)}`);
 
     this.smbProtocol.configureEndpoint(this.smbOriginUrl, this.sfuOriginResourceId, originEdgeEndpointId, originEdgeEndpointDesc);
@@ -309,32 +268,11 @@ export class SfuWhipResource implements WhipResource {
   private async setupEdgeSfu(smbEdgeUrl: string, ingestorOffer: SessionDescription): Promise<string> {
     let sfuEdgeResourceId = await this.smbProtocol.allocateConference(smbEdgeUrl);
 
-    let audioSsrc: string | undefined = undefined;
-    let videoMainSsrc: string | undefined = undefined;
-    let videoRtxSsrc: string | undefined = undefined;
-    let videoMediaStream: string | undefined = undefined;
+    const offerAudio = ingestorOffer.media.find(element => element.type === 'audio');
+    const offerVideo = ingestorOffer.media.find(element => element.type === 'video');
+    const { audioSsrcs, videoStreams } = this.extractOfferSsrcs(ingestorOffer);
 
-    let offerAudio = ingestorOffer.media.find(element => element.type === 'audio');
-    if (offerAudio && offerAudio.ssrcs) {
-      audioSsrc = offerAudio.ssrcs.at(0)?.id.toString();
-    }
-
-    let offerVideo = ingestorOffer.media.find(element => element.type === 'video');
-    if (offerVideo && offerVideo.ssrcs) {
-      let ssrcs = offerVideo.ssrcs.filter(element => element.attribute === 'msid' && element.value);
-      videoMainSsrc = ssrcs.at(0)?.id.toString();
-      videoRtxSsrc = ssrcs.at(1)?.id.toString();
-
-      let mainMsid = ssrcs.filter(element => element.id == videoMainSsrc);
-      if (mainMsid.length !== 0) {
-        let msidSplit = mainMsid[0].value.split(' ');
-        if (msidSplit.length === 2) {
-          videoMediaStream = msidSplit[0];
-        }
-      }
-    }
-
-    console.log(`Edge forward audio ${audioSsrc}, video ${videoMainSsrc} ${videoRtxSsrc} ${videoMediaStream}`);
+    console.log(`Edge forward audio ${JSON.stringify(audioSsrcs)}, video ${JSON.stringify(videoStreams)}`);
 
     const edgeEndpointDesc = await this.smbProtocol.allocateEndpoint(
       smbEdgeUrl,
@@ -355,19 +293,11 @@ export class SfuWhipResource implements WhipResource {
       false);
 
     if (offerAudio) {
-      originEndpointDesc.audio.ssrcs = [parseInt(audioSsrc)];
+      originEndpointDesc.audio.ssrcs = audioSsrcs;
     }
 
-    if (offerVideo && videoMainSsrc && videoRtxSsrc && videoMediaStream) {
-      let videoStreamId = offerVideo.ssrcs.at
-
-      originEndpointDesc.video.streams = [
-        {
-          sources: [{ main: parseInt(videoMainSsrc), feedback: parseInt(videoRtxSsrc) }],
-          id: videoMediaStream,
-          content: 'video'
-        }
-      ];
+    if (offerVideo) {
+      originEndpointDesc.video.streams = videoStreams;
     }
 
     if (offerAudio) {
@@ -410,55 +340,12 @@ export class SfuWhipResource implements WhipResource {
     transport.ice.pwd = offerMediaDescription.icePwd || parsedOffer.icePwd;
     transport.ice.candidates = [];
 
-    for (let media of parsedOffer.media) {
-      if (media.type === 'audio') {
-        endpointDescription.audio.ssrcs = [];
-        media.ssrcs.filter(ssrc => ssrc.attribute === 'msid')
-          .forEach(ssrc => endpointDescription.audio.ssrcs.push(parseInt(`${ssrc.id}`)));
-
-      } else if (media.type === 'video') {
-        endpointDescription.video.streams = [];
-
-        let streamsMap = new Map<string, SmbVideoStream>();
-        media.ssrcs
-          .filter(ssrc => ssrc.attribute === 'msid' && ssrc.value)
-          .forEach(ssrc => {
-            let mediaStreamId = ssrc.value.split(' ')[0];
-
-            let smbVideoStream = streamsMap.get(mediaStreamId);
-            if (!smbVideoStream) {
-              smbVideoStream = {
-                sources: [],
-                id: mediaStreamId,
-                content: 'video'
-              };
-              streamsMap.set(mediaStreamId, smbVideoStream);
-            }
-
-            let feedbackGroup = media.ssrcGroups && media.ssrcGroups
-              .filter(element => element.semantics === 'FID')
-              .filter(element => element.ssrcs.indexOf(`${ssrc.id}`) !== -1)
-              .pop();
-
-            if (feedbackGroup) {
-              let ssrcsSplit = feedbackGroup.ssrcs.split(' ');
-
-              if (`${ssrc.id}` === ssrcsSplit[0]) {
-                smbVideoStream.sources = [{
-                  main: parseInt(ssrcsSplit[0]),
-                  feedback: parseInt(ssrcsSplit[1])
-                }];
-              }
-
-            } else {
-              smbVideoStream.sources = [{
-                main: parseInt(`${ssrc.id}`)
-              }];
-            }
-          });
-
-          streamsMap.forEach((value) => endpointDescription.video.streams.push(value));
-      }
+    const { audioSsrcs, videoStreams } = this.extractOfferSsrcs(parsedOffer);
+    if (endpointDescription.audio) {
+      endpointDescription.audio.ssrcs = audioSsrcs;
+    }
+    if (endpointDescription.video) {
+      endpointDescription.video.streams = videoStreams;
     }
 
     // Add information from the negotiated answer to the SFU endpoint description
@@ -505,6 +392,71 @@ export class SfuWhipResource implements WhipResource {
       }
     }
     console.log(`egressResources ${JSON.stringify(this.egressResources)}`);
+  }
+
+  // Collect the SSRCs to forward from a parsed WHIP client offer, across all m-lines.
+  // Audio: every SSRC carrying an msid attribute, over all audio m-lines, in offer order.
+  // Video: one stream per msid stream id over all video m-lines, with the main SSRC and,
+  // when it is part of an FID group, the feedback (RTX) SSRC.
+  // M-lines without a=ssrc lines are skipped.
+  private extractOfferSsrcs(parsedOffer: SessionDescription): { audioSsrcs: number[], videoStreams: SmbVideoStream[] } {
+    const audioSsrcs: number[] = [];
+    const streamsMap = new Map<string, SmbVideoStream>();
+
+    for (let media of parsedOffer.media) {
+      if (media.type !== 'audio' && media.type !== 'video') {
+        continue;
+      }
+      if (!media.ssrcs) {
+        console.log(`Skipping ${media.type} m-line (mid ${media.mid}) without a=ssrc lines`);
+        continue;
+      }
+
+      if (media.type === 'audio') {
+        media.ssrcs.filter(ssrc => ssrc.attribute === 'msid')
+          .forEach(ssrc => audioSsrcs.push(parseInt(`${ssrc.id}`)));
+
+      } else if (media.type === 'video') {
+        media.ssrcs
+          .filter(ssrc => ssrc.attribute === 'msid' && ssrc.value)
+          .forEach(ssrc => {
+            let mediaStreamId = ssrc.value.split(' ')[0];
+
+            let smbVideoStream = streamsMap.get(mediaStreamId);
+            if (!smbVideoStream) {
+              smbVideoStream = {
+                sources: [],
+                id: mediaStreamId,
+                content: 'video'
+              };
+              streamsMap.set(mediaStreamId, smbVideoStream);
+            }
+
+            let feedbackGroup = media.ssrcGroups && media.ssrcGroups
+              .filter(element => element.semantics === 'FID')
+              .filter(element => element.ssrcs.indexOf(`${ssrc.id}`) !== -1)
+              .pop();
+
+            if (feedbackGroup) {
+              let ssrcsSplit = feedbackGroup.ssrcs.split(' ');
+
+              if (`${ssrc.id}` === ssrcsSplit[0]) {
+                smbVideoStream.sources = [{
+                  main: parseInt(ssrcsSplit[0]),
+                  feedback: parseInt(ssrcsSplit[1])
+                }];
+              }
+
+            } else {
+              smbVideoStream.sources = [{
+                main: parseInt(`${ssrc.id}`)
+              }];
+            }
+          });
+      }
+    }
+
+    return { audioSsrcs, videoStreams: Array.from(streamsMap.values()) };
   }
 
   // Extract media stream information from the WHIP client offer

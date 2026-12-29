@@ -158,9 +158,16 @@ export class WHIPClient extends EventEmitter {
     if (this.supportTrickleIce()) {
       const trickleIceSDP = this.makeTrickleIceSdpFragment(candidate);
       const url = await this.getResourceUrl();
+      if (!this.eTag) {
+        this.log("No ETag received in the 201 response, sending trickle ICE PATCH without If-Match");
+      }
       const response = await this.whipProtocol.updateIce(url, this.eTag, trickleIceSDP, this.opts.authkey);
       if (!response.ok) {
-        this.log("Trickle ICE not supported by endpoint");
+        if (response.status === 428) {
+          this.error(`Trickle ICE PATCH rejected with status ${response.status}: endpoint requires If-Match but no ETag was received in the 201 response`);
+        } else {
+          this.error(`Trickle ICE PATCH rejected with status ${response.status}`);
+        }
         this.opts.noTrickleIce = true;
       }
     } else {
@@ -281,7 +288,7 @@ export class WHIPClient extends EventEmitter {
       }
       this.log("WHIP Resource", this.resource);
 
-      this.eTag = response.headers.get("ETag");
+      this.eTag = response.headers.get("ETag") ?? undefined;
       this.log("eTag", this.eTag);
 
       const linkHeader = response.headers.get("Link");

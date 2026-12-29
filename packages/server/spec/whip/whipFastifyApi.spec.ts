@@ -2,6 +2,7 @@ import fastify, { FastifyInstance } from 'fastify';
 import { expect } from 'chai';
 import api from '../../src/whip/whipFastifyApi';
 import { WhipResource, WhipResourceIceServer } from '../../src/whip/whipResource';
+import { WrtcWhipResource } from '../../src/whip/wrtc/wrtcWhipResource';
 
 // ---------------------------------------------------------------------------
 // Minimal mock WhipResource — avoids any real WebRTC / SFU connection
@@ -71,6 +72,14 @@ function buildApp(
   resourceFactory?: () => WhipResource
 ): FastifyInstance {
   const app = fastify({ logger: false });
+
+  // Same root-level content-type parsers as WhipEndpoint registers.
+  app.addContentTypeParser('application/sdp', { parseAs: 'string' }, (_req, body, done) => {
+    done(null, body);
+  });
+  app.addContentTypeParser('application/trickle-ice-sdpfrag', { parseAs: 'string' }, (_req, body, done) => {
+    done(null, body);
+  });
 
   // Patch the factory module if a resourceFactory is provided.
   // We override createWHIPResourceFromType on the plugin's require-d module
@@ -192,14 +201,6 @@ function buildAppWithMockFactory(
     }
     await instance.deleteResource(resourceId);
     return reply.code(200).send('OK');
-  });
-
-  // PATCH — trickle ICE
-  app.patch('/api/v2/whip/:type/:resourceId', async (request: any, reply: any) => {
-    const { resourceId } = request.params;
-    const body = request.body as string;
-    const statusCode = await instance.patchResource(resourceId, body, request.headers.etag);
-    return reply.code(statusCode).send();
   });
 
   return app;
@@ -436,12 +437,70 @@ describe('WhipFastifyApi — DELETE /api/v2/whip/:type/:resourceId (delete resou
   });
 });
 
+// PATCH tests run against the real plugin (src/whip/whipFastifyApi.ts), not
+// the mirror above, so they exercise the actual header and content-type handling.
 describe('WhipFastifyApi — PATCH /api/v2/whip/:type/:resourceId (trickle ICE)', () => {
-  it('returns 204 when ICE candidate is accepted by the resource', async () => {
-    const resource = makeMockResource({ patch: async () => 204 });
+  const CANDIDATE = 'a=candidate:1 1 udp 2113937151 192.168.1.1 54321 typ host\r\n';
+
+  // Resource whose patch() records the entity-tag the route passed to it.
+  function setup(patchStatus = 204) {
+    const calls: Array<{ body: string; eTag?: string }> = [];
+    const resource = makeMockResource({
+      patch: async (body: string, eTag?: string) => {
+        calls.push({ body, eTag });
+        return patchStatus;
+      },
+    });
     const instance = makeMockInstance();
     instance.addResource(resource);
-    app = buildAppWithMockFactory(instance, resource);
+    return { calls, instance };
+  }
+
+  it('passes the If-Match entity-tag (quotes stripped) to the resource and returns 204 with no body and no ETag', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/v2/whip/sfu-broadcaster/resource-123',
+      headers: {
+        'Content-Type': 'application/trickle-ice-sdpfrag',
+        'If-Match': '"etag-abc"',
+      },
+      payload: CANDIDATE,
+    });
+
+    expect(response.statusCode).to.equal(204);
+    expect(response.payload).to.equal('');
+    expect(response.headers).to.not.have.property('etag');
+    expect(calls).to.have.length(1);
+    expect(calls[0].eTag).to.equal('etag-abc');
+    expect(calls[0].body).to.equal(CANDIDATE);
+  });
+
+  it('accepts a Content-Type with parameters', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/v2/whip/sfu-broadcaster/resource-123',
+      headers: {
+        'Content-Type': 'application/trickle-ice-sdpfrag; charset=utf-8',
+        'If-Match': '"etag-abc"',
+      },
+      payload: CANDIDATE,
+    });
+
+    expect(response.statusCode).to.equal(204);
+    expect(calls).to.have.length(1);
+  });
+
+  it('falls back to the legacy ETag request header when If-Match is absent', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
     await app.ready();
 
     const response = await app.inject({
@@ -451,45 +510,186 @@ describe('WhipFastifyApi — PATCH /api/v2/whip/:type/:resourceId (trickle ICE)'
         'Content-Type': 'application/trickle-ice-sdpfrag',
         'ETag': '"etag-abc"',
       },
-      payload: 'a=candidate:1 1 udp 2113937151 192.168.1.1 54321 typ host\r\n',
+      payload: CANDIDATE,
     });
 
     expect(response.statusCode).to.equal(204);
+    expect(calls[0].eTag).to.equal('etag-abc');
   });
 
-  it('returns 412 when ETag does not match (precondition failed)', async () => {
-    const resource = makeMockResource({ patch: async () => 412 });
-    const instance = makeMockInstance();
-    instance.addResource(resource);
-    app = buildAppWithMockFactory(instance, resource);
+  it('prefers If-Match over the legacy ETag request header', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/v2/whip/sfu-broadcaster/resource-123',
+      headers: {
+        'Content-Type': 'application/trickle-ice-sdpfrag',
+        'If-Match': '"from-if-match"',
+        'ETag': '"from-etag"',
+      },
+      payload: CANDIDATE,
+    });
+
+    expect(calls[0].eTag).to.equal('from-if-match');
+  });
+
+  it('passes If-Match: * through unchanged', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/v2/whip/sfu-broadcaster/resource-123',
+      headers: {
+        'Content-Type': 'application/trickle-ice-sdpfrag',
+        'If-Match': '*',
+      },
+      payload: CANDIDATE,
+    });
+
+    expect(calls[0].eTag).to.equal('*');
+  });
+
+  it('passes undefined to the resource when no entity-tag is sent', async () => {
+    const { calls, instance } = setup(428);
+    app = buildApp(instance);
     await app.ready();
 
     const response = await app.inject({
       method: 'PATCH',
       url: '/api/v2/whip/sfu-broadcaster/resource-123',
-      headers: {
-        'Content-Type': 'application/trickle-ice-sdpfrag',
-        'ETag': '"wrong-etag"',
-      },
-      payload: 'a=candidate:1 1 udp 2113937151 192.168.1.1 54321 typ host\r\n',
+      headers: { 'Content-Type': 'application/trickle-ice-sdpfrag' },
+      payload: CANDIDATE,
     });
 
-    expect(response.statusCode).to.equal(412);
+    expect(response.statusCode).to.equal(428);
+    expect(calls[0].eTag).to.equal(undefined);
+  });
+
+  it('returns 415 for a Content-Type other than application/trickle-ice-sdpfrag without calling the resource', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    for (const contentType of ['application/sdp', 'application/json', 'text/plain']) {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/v2/whip/sfu-broadcaster/resource-123',
+        headers: { 'Content-Type': contentType, 'If-Match': '"etag-abc"' },
+        payload: contentType === 'application/json' ? '{}' : CANDIDATE,
+      });
+      expect(response.statusCode, contentType).to.equal(415);
+    }
+    expect(calls).to.have.length(0);
+  });
+
+  it('returns 415 when Content-Type is missing', async () => {
+    const { calls, instance } = setup(204);
+    app = buildApp(instance);
+    await app.ready();
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/v2/whip/sfu-broadcaster/resource-123',
+      headers: { 'If-Match': '"etag-abc"' },
+    });
+
+    expect(response.statusCode).to.equal(415);
+    expect(calls).to.have.length(0);
   });
 
   it('returns 404 when resource ID does not exist', async () => {
-    const resource = makeMockResource();
-    const instance = makeMockInstance(); // empty store — patchResource returns 404
-    app = buildAppWithMockFactory(instance, resource);
+    const instance = makeMockInstance(); // empty store
+    app = buildApp(instance);
     await app.ready();
 
     const response = await app.inject({
       method: 'PATCH',
       url: '/api/v2/whip/sfu-broadcaster/nonexistent-id',
-      headers: { 'Content-Type': 'application/trickle-ice-sdpfrag' },
-      payload: 'a=candidate:1 1 udp 2113937151 192.168.1.1 54321 typ host\r\n',
+      headers: {
+        'Content-Type': 'application/trickle-ice-sdpfrag',
+        'If-Match': '"etag-abc"',
+      },
+      payload: CANDIDATE,
     });
 
     expect(response.statusCode).to.equal(404);
+  });
+
+  describe('with a WrtcWhipResource', () => {
+    const SDP_OFFER =
+      'v=0\r\n' +
+      'o=- 1 2 IN IP4 127.0.0.1\r\n' +
+      's=-\r\n' +
+      't=0 0\r\n' +
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' +
+      'c=IN IP4 0.0.0.0\r\n' +
+      'a=ice-ufrag:apiUfrag\r\n' +
+      'a=ice-pwd:apiPwd1234567890123456\r\n' +
+      'a=mid:0\r\n' +
+      'a=sendonly\r\n';
+    const FRAG =
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' +
+      'a=mid:0\r\n' +
+      'a=candidate:1 1 udp 2113937151 192.0.2.1 54321 typ host\r\n';
+
+    async function setupWrtc(): Promise<{ eTag: string; url: string }> {
+      const pc: any = {
+        iceGatheringState: 'complete',
+        setRemoteDescription: async () => {},
+        createAnswer: async () => ({ type: 'answer', sdp: 'v=0\r\n' }),
+        setLocalDescription: async (d: any) => { pc.localDescription = d; },
+        addIceCandidate: async () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        close: () => {},
+      };
+      const resource = new WrtcWhipResource(SDP_OFFER, [], () => pc);
+      await resource.sdpAnswer();
+      const instance = makeMockInstance();
+      instance.addResource(resource);
+      app = buildApp(instance);
+      await app.ready();
+      return { eTag: resource.getETag()!, url: `/api/v2/whip/base/${resource.getId()}` };
+    }
+
+    const patch = (url: string, headers: Record<string, string>) =>
+      app.inject({
+        method: 'PATCH',
+        url,
+        headers: { 'Content-Type': 'application/trickle-ice-sdpfrag', ...headers },
+        payload: FRAG,
+      });
+
+    it('returns 204 when If-Match matches the ETag from 201 Created', async () => {
+      const { eTag, url } = await setupWrtc();
+      expect(eTag).to.equal('"apiUfrag:apiPwd1234567890123456"');
+      const response = await patch(url, { 'If-Match': eTag });
+      expect(response.statusCode).to.equal(204);
+      expect(response.payload).to.equal('');
+      expect(response.headers).to.not.have.property('etag');
+    });
+
+    it('returns 412 when If-Match does not match', async () => {
+      const { url } = await setupWrtc();
+      const response = await patch(url, { 'If-Match': '"wrong"' });
+      expect(response.statusCode).to.equal(412);
+    });
+
+    it('returns 428 when no entity-tag is sent', async () => {
+      const { url } = await setupWrtc();
+      const response = await patch(url, {});
+      expect(response.statusCode).to.equal(428);
+    });
+
+    it('returns 204 with the legacy ETag request header', async () => {
+      const { eTag, url } = await setupWrtc();
+      const response = await patch(url, { 'ETag': eTag });
+      expect(response.statusCode).to.equal(204);
+    });
   });
 });

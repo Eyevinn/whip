@@ -1,6 +1,16 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createWHIPResourceFromType, WHIPResourceParams } from "./whipResourceFactory";
 import { WhipResource, WhipResourceIceServer } from "./whipResource";
+import { entityTagFromRequestHeaders } from "./entityTag";
+
+const TRICKLE_ICE_SDPFRAG = "application/trickle-ice-sdpfrag";
+
+const isTrickleIceSdpFrag = (contentType: string | undefined): boolean => {
+  if (!contentType) {
+    return false;
+  }
+  return contentType.split(";")[0].trim().toLowerCase() === TRICKLE_ICE_SDPFRAG;
+};
 
 type WHIPRequest = FastifyRequest<{
   Params: {
@@ -124,12 +134,28 @@ export default async function(fastify: FastifyInstance, opts) {
     }
   });
 
-  fastify.patch("/whip/:type/:resourceId", {}, async (request: WHIPRequest, reply: FastifyReply) => {
+  fastify.patch("/whip/:type/:resourceId", {
+    // RFC 9725 §4.3.1: a PATCH whose content type is not
+    // application/trickle-ice-sdpfrag MUST be rejected with a 4xx response.
+    // Checked in onRequest so it happens before body parsing and before any
+    // resource code runs.
+    onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+      if (!isTrickleIceSdpFrag(request.headers["content-type"])) {
+        reply.code(415).send();
+        return reply;
+      }
+    },
+  }, async (request: WHIPRequest, reply: FastifyReply) => {
     const { resourceId } = request.params;
     const body = <string>request.body;
 
     try {
-      const statusCode = await opts.instance.patchResource(resourceId, body, request.headers.etag);
+      // RFC 9725 §4.3.1 / Figure 3: the entity-tag is sent in If-Match. The
+      // legacy ETag request header is accepted as a fallback for older clients.
+      const eTag = entityTagFromRequestHeaders(request.headers);
+      const statusCode = await opts.instance.patchResource(resourceId, body, eTag);
+      // RFC 9725 §4.3.2: a trickle (non-restart) PATCH gets "204 No Content"
+      // without a body and without an ETag header.
       reply.code(statusCode).send();
     } catch (e) {
       console.error(e);

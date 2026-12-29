@@ -160,6 +160,11 @@ describe('WrtcWhipResource', () => {
       expect(eTag).to.include('testUfrag');
       expect(eTag).to.include('testPwd');
     });
+
+    it('returns a quoted strong entity-tag (RFC 9110 §8.8.3)', async () => {
+      await resource.sdpAnswer();
+      expect(resource.getETag()).to.equal('"testUfrag:testPwd1234567890123456"');
+    });
   });
 
   describe('sdpAnswer()', () => {
@@ -279,22 +284,56 @@ describe('WrtcWhipResource', () => {
       expect(status).to.equal(400);
     });
 
+    const CANDIDATE_BODY =
+      'v=0\r\n' +
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' +
+      'a=candidate:1 1 udp 2113937151 192.168.1.1 50000 typ host\r\n';
+
     it('returns 412 when eTag does not match', async () => {
-      const body =
-        'v=0\r\n' +
-        'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' +
-        'a=candidate:1 1 udp 2113937151 192.168.1.1 50000 typ host\r\n';
-      const status = await resource.patch(body, 'wrong-etag');
+      const status = await resource.patch(CANDIDATE_BODY, '"wrong-etag"');
       expect(status).to.equal(412);
     });
 
-    it('returns 412 when eTag is undefined', async () => {
-      const body =
-        'v=0\r\n' +
-        'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' +
-        'a=candidate:1 1 udp 2113937151 192.168.1.1 50000 typ host\r\n';
-      const status = await resource.patch(body, undefined);
+    it('returns 412 when an unquoted eTag does not match', async () => {
+      const status = await resource.patch(CANDIDATE_BODY, 'wrong-etag');
       expect(status).to.equal(412);
+    });
+
+    it('returns 428 when eTag is undefined', async () => {
+      const status = await resource.patch(CANDIDATE_BODY, undefined);
+      expect(status).to.equal(428);
+    });
+
+    it('returns 428 when eTag is empty', async () => {
+      const status = await resource.patch(CANDIDATE_BODY, '');
+      expect(status).to.equal(428);
+    });
+
+    it('returns 412 for a weak tag with the same opaque value (strong comparison)', async () => {
+      const status = await resource.patch(CANDIDATE_BODY, `W/${resource.getETag()}`);
+      expect(status).to.equal(412);
+    });
+
+    it('returns 422 for If-Match: * (ICE restart is not supported)', async () => {
+      expect(await resource.patch(CANDIDATE_BODY, '*')).to.equal(422);
+      expect(await resource.patch(CANDIDATE_BODY, '"*"')).to.equal(422);
+    });
+
+    it('accepts the tag with or without surrounding double quotes', async () => {
+      const quoted = resource.getETag()!;
+      const unquoted = quoted.slice(1, -1);
+      expect(await resource.patch(CANDIDATE_BODY, quoted)).to.equal(204);
+      expect(await resource.patch(CANDIDATE_BODY, unquoted)).to.equal(204);
+    });
+
+    it('returns 428 before sdpAnswer() when no tag is given', async () => {
+      const r = new TestableWrtcWhipResource(SDP_OFFER, [], makeMockPc());
+      expect(await r.patch(CANDIDATE_BODY, undefined)).to.equal(428);
+    });
+
+    it('returns 412 before sdpAnswer() when a tag is given (no ICE session yet)', async () => {
+      const r = new TestableWrtcWhipResource(SDP_OFFER, [], makeMockPc());
+      expect(await r.patch(CANDIDATE_BODY, '"testUfrag:testPwd1234567890123456"')).to.equal(412);
     });
 
     it('returns 204 and calls addIceCandidate when eTag matches and body has candidates', async () => {

@@ -6,6 +6,7 @@ import { SmbEndpoint, SmbEndpointDescription, SmbVideoStream } from "../../smb/s
 import { ISmbProtocol } from "../../smb/ISmbProtocol";
 import { clearTimeout } from "timers";
 import { BroadcasterClientSfuPair } from '../../broadcasterClient';
+import { formatStrongEntityTag } from "../entityTag";
 
 interface EgressResource {
   broadcasterClientSfuPair: BroadcasterClientSfuPair;
@@ -584,8 +585,9 @@ export class SfuWhipResource implements WhipResource {
     return this.resourceId;
   }
 
+  /** The ETag response header value: a quoted strong entity-tag (RFC 9110 §8.8.3). */
   getETag(): string | undefined {
-    return this.eTag;
+    return formatStrongEntityTag(this.eTag);
   }
 
   getType(): string {

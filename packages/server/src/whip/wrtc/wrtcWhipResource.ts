@@ -3,6 +3,7 @@ import { SessionDescription, parse } from 'sdp-transform'
 import { WhipResource, WhipResourceIceServer } from "../whipResource";
 import { MediaStreamsInfo } from '../../mediaStreamsInfo'
 import { BroadcasterClientSfuPair } from "../../broadcasterClient";
+import { formatStrongEntityTag, normalizeEntityTag, WILDCARD_ENTITY_TAG } from "../entityTag";
 
 const ICE_TRICKLE_TIMEOUT = process.env.ICE_TRICKLE_TIMEOUT ? parseInt(process.env.ICE_TRICKLE_TIMEOUT) : 2000;
 
@@ -176,8 +177,9 @@ export class WrtcWhipResource implements WhipResource {
     return this.resourceId;
   }
 
+  /** The ETag response header value: a quoted strong entity-tag (RFC 9110 §8.8.3). */
   getETag(): string | undefined {
-    return this.eTag;
+    return formatStrongEntityTag(this.eTag);
   }
 
   getType() {
@@ -193,6 +195,25 @@ export class WrtcWhipResource implements WhipResource {
   }
 
   async patch(body: string, eTag?: string): Promise<number> {
+    // RFC 9725 §4.3.1: 428 for a missing entity-tag, 412 for a non-matching one.
+    // Strong comparison of the opaque values (RFC 9110 §8.8.3.2, §13.1.1).
+    const requestTag = normalizeEntityTag(eTag);
+    if (requestTag === undefined) {
+      this.log('entity-tag missing');
+      return Promise.resolve(428);
+    }
+    if (requestTag === WILDCARD_ENTITY_TAG) {
+      // If-Match: * signals an ICE restart (RFC 9725 §4.3.3). This resource
+      // supports Trickle ICE but not ICE restarts, so RFC 9725 §4.3.1 requires
+      // "422 Unprocessable Content".
+      this.log('ICE restart not supported');
+      return Promise.resolve(422);
+    }
+    if (this.eTag === undefined || requestTag !== this.eTag) {
+      this.log('entity-tag mismatch');
+      return Promise.resolve(412);
+    }
+
     const parsedSdp = parse(body);
 
     if (!parsedSdp ||
@@ -202,11 +223,6 @@ export class WrtcWhipResource implements WhipResource {
 
       this.log(`Malformed patch content: ${body}`);
       return Promise.resolve(400);
-    }
-
-    if (!eTag || eTag !== this.eTag) {
-      this.log('entity-tag mismatch');
-      return Promise.resolve(412);
     }
 
     const searchResult = body.match(/a=candidate.*\r\n/);

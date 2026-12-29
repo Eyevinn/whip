@@ -219,4 +219,10 @@ describe('SfuWhipResource tests', () => {
     const sdpAnswer = await sfuWhipResource?.sdpAnswer();
     expect(sdpAnswer).not.eq(undefined);
   });
+
+  it('getETag() returns a quoted strong entity-tag (RFC 9110 §8.8.3)', () => {
+    const eTag = sfuWhipResource!.getETag();
+    expect(eTag).to.match(/^"[\x21\x23-\x7e]+"$/);
+    expect(eTag!.startsWith('W/')).to.equal(false);
+  });
 });

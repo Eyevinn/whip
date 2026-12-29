@@ -1,5 +1,6 @@
 import { WHIPClient } from '../src/index'
-import { anyString, mock, reset, when, instance, verify, anything, strictEqual } from 'ts-mockito'
+import { anyString, mock, reset, when, instance, verify, anything, strictEqual, capture } from 'ts-mockito'
+import { expect } from 'chai'
 import { WHIPProtocol } from '../src/WHIPProtocol';
 
 const dummySdpOffer: RTCSessionDescription = new RTCSessionDescription({
@@ -506,6 +507,126 @@ describe('WHIP Client', () => {
 
         verify(rtcPeerConnection.iceConnectionState).once();
         verify(rtcPeerConnectionNoTrickleICE.iceConnectionState).once();
+    });
+
+    describe('Trickle ICE PATCH (RFC 9725 section 4.3.1, Figure 3)', () => {
+        const patchResponse = mock(Response);
+        const trickleEvent = {
+            type: 'icecandidate',
+            candidate: {
+                candidate: 'candidate:1387637174 1 udp 2122260223 192.0.2.1 61764 typ host',
+                foundation: '1387637174',
+                component: 'rtp',
+                protocol: 'udp',
+                priority: 2122260223,
+                address: '192.0.2.1',
+                port: 61764,
+                type: 'host'
+            }
+        } as unknown as Event;
+
+        let originalConsoleError: typeof console.error;
+        let errorLogs: string[] = [];
+
+        beforeEach(() => {
+            originalConsoleError = console.error;
+            errorLogs = [];
+            console.error = (...args: any[]) => { errorLogs.push(args.join(' ')); };
+            when(whipProtocol.updateIce(anything(), anything(), anything(), anything()))
+                .thenResolve(instance(patchResponse));
+        });
+
+        afterEach(() => {
+            console.error = originalConsoleError;
+            reset(patchResponse);
+        });
+
+        it('Passes the ETag from the 201 response verbatim (quotes kept) to updateIce', async () => {
+            responseHeaders.append("ETag", '"xyzzy"');
+            when(patchResponse.ok).thenReturn(true);
+            when(patchResponse.status).thenReturn(204);
+
+            await whipClient.ingest(instance(mediaStream));
+            await whipClient.onIceCandidate(trickleEvent);
+
+            const [url, eTag, sdp] = capture(whipProtocol.updateIce).last();
+            expect(url).to.equal('http://localhost/resource/');
+            expect(eTag).to.equal('"xyzzy"');
+            expect(sdp).to.contain('192.0.2.1 61764 typ host');
+            expect(errorLogs).to.be.empty;
+        });
+
+        it('Still sends the PATCH without an entity-tag when the 201 response had no ETag, and logs the 428', async () => {
+            when(patchResponse.ok).thenReturn(false);
+            when(patchResponse.status).thenReturn(428);
+
+            await whipClient.ingest(instance(mediaStream));
+            await whipClient.onIceCandidate(trickleEvent);
+
+            verify(whipProtocol.updateIce(anything(), anything(), anything(), anything())).once();
+            const [, eTag] = capture(whipProtocol.updateIce).last();
+            expect(eTag).to.be.undefined;
+            expect(errorLogs.some(l => l.includes('428'))).to.be.true;
+        });
+
+        [400, 404, 412, 422, 428].forEach((status) => {
+            it(`Logs a non-2xx PATCH response with its status code (${status})`, async () => {
+                responseHeaders.append("ETag", '"xyzzy"');
+                when(patchResponse.ok).thenReturn(false);
+                when(patchResponse.status).thenReturn(status);
+
+                await whipClient.ingest(instance(mediaStream));
+                await whipClient.onIceCandidate(trickleEvent);
+
+                expect(errorLogs.some(l => l.includes(`status ${status}`))).to.be.true;
+            });
+        });
+    });
+
+    describe('WHIPProtocol.updateIce request headers', () => {
+        const originalFetch = globalThis.fetch;
+        let calls: Array<{ url: string, init: RequestInit }> = [];
+
+        beforeEach(() => {
+            calls = [];
+            globalThis.fetch = (async (url: string, init: RequestInit) => {
+                calls.push({ url, init });
+                return new Response(null, { status: 204 });
+            }) as typeof fetch;
+        });
+
+        afterEach(() => {
+            globalThis.fetch = originalFetch;
+        });
+
+        it('Sends If-Match with the entity-tag verbatim, no ETag, and the trickle-ice-sdpfrag content type', async () => {
+            await new WHIPProtocol().updateIce('http://localhost/resource/', '"xyzzy"', 'a=mid:0\r\n', undefined);
+
+            expect(calls).to.have.length(1);
+            expect(calls[0].init.method).to.equal('PATCH');
+            const headers = new Headers(calls[0].init.headers);
+            expect(headers.get('If-Match')).to.equal('"xyzzy"');
+            expect(headers.has('ETag')).to.be.false;
+            expect(headers.get('Content-Type')).to.equal('application/trickle-ice-sdpfrag');
+            expect(headers.has('Authorization')).to.be.false;
+        });
+
+        it('Sends the Authorization header alongside If-Match when an auth key is given', async () => {
+            await new WHIPProtocol().updateIce('http://localhost/resource/', '"xyzzy"', 'a=mid:0\r\n', 'secret');
+
+            const headers = new Headers(calls[0].init.headers);
+            expect(headers.get('If-Match')).to.equal('"xyzzy"');
+            expect(headers.get('Authorization')).to.equal('Bearer secret');
+        });
+
+        it('Sends neither If-Match nor ETag when no entity-tag is known', async () => {
+            await new WHIPProtocol().updateIce('http://localhost/resource/', undefined, 'a=mid:0\r\n', undefined);
+
+            const headers = new Headers(calls[0].init.headers);
+            expect(headers.has('If-Match')).to.be.false;
+            expect(headers.has('ETag')).to.be.false;
+            expect(headers.get('Content-Type')).to.equal('application/trickle-ice-sdpfrag');
+        });
     });
 
 })
